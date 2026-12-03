@@ -72,7 +72,9 @@ label.field>input,label.field>select,label.field>textarea{margin-top:4px}
 .plot{flex:1;min-width:0;height:28px;display:flex;align-items:flex-end;justify-content:center;font-size:18px;line-height:1;border-bottom:3px solid var(--soil-dark);border-radius:0 0 3px 3px;position:relative}
 .plot.s0::after{content:"";width:6px;height:4px;background:var(--soil-dark);border-radius:2px;margin-bottom:3px}
 .plot.cur{background:var(--sun);border-radius:6px 6px 3px 3px}
-.garden-info{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.garden-info{display:flex;justify-content:space-between;align-items:center;gap:6px 8px;margin-bottom:12px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:2px;background:var(--card);color:var(--muted);border:2px solid var(--ink);border-radius:12px;padding:0 8px;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;min-height:26px}
+.chip.on{background:var(--accent);color:var(--accent-text);font-weight:600}
 .streak{display:inline-flex;align-items:center;gap:2px;background:var(--sun);color:var(--sun-on);border:2px solid var(--ink);border-radius:12px;padding:0 8px;font-size:13px;font-weight:600;white-space:nowrap}
 .bank-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 details.menu{position:relative}
@@ -241,6 +243,14 @@ A …… B …… C …… D ……
     <div class="card">
       <h3>外观</h3>
       <label class="field">主题<select id="set-theme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    </div>
+    <div class="card">
+      <h3>做题</h3>
+      <label class="field">选项顺序（新开一轮时的默认值，做题时也可以随时点“🔀 选项乱序”切换）<select id="set-shuffle">
+        <option value="auto">自动：错题本和第二轮起打乱</option>
+        <option value="always">总是打乱</option>
+        <option value="off">不打乱，按原题顺序</option></select></label>
+      <p class="muted small" style="margin:0">判断题不打乱。打乱后答案按新位置显示，并注明原题字母，方便对照解析。</p>
     </div>
     <div class="card">
       <h3>备份与恢复</h3>
@@ -462,7 +472,7 @@ function go(v) {
   if (v === 'import') renderImportTargets();
   if (v === 'practice') renderPractice();
   if (v === 'stats') renderStats();
-  if (v === 'settings') $('#set-theme').value = S.theme || 'auto';
+  if (v === 'settings') { $('#set-theme').value = S.theme || 'auto'; $('#set-shuffle').value = S.shuffle || 'auto'; }
   window.scrollTo(0, 0);
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.view); });
@@ -614,7 +624,7 @@ const sessKey = (bankId, mode) => mode === 'custom' ? 'custom' : bankId + ':' + 
 function persistP() {
   if (!P || !P.key) return;
   if (P.finished) delete S.sessions[P.key];
-  else S.sessions[P.key] = {bankId: P.bankId, mode: P.mode, title: P.title, ids: P.list.map(q => q.id), i: P.i, done: P.done, streak: P.streak || 0, updated: Date.now()};
+  else S.sessions[P.key] = {bankId: P.bankId, mode: P.mode, title: P.title, ids: P.list.map(q => q.id), i: P.i, done: P.done, streak: P.streak || 0, shuf: !!P.shuf, perm: P.perm || {}, updated: Date.now()};
   save();
 }
 function findQ(id) { for (const b of S.banks) { const q = b.questions.find(x => x.id === id); if (q) return q; } return null; }
@@ -627,7 +637,8 @@ function getSession(key) {
 function resumeSession(key) {
   const g = getSession(key); if (!g) return false;
   const done = {}; g.list.forEach(q => { if (g.s.done && g.s.done[q.id]) done[q.id] = g.s.done[q.id]; });
-  P = {key, bankId: g.s.bankId, title: g.s.title, mode: g.s.mode, list: g.list, i: g.i, done, streak: g.s.streak || 0, sel: new Set(), card: false, finished: false};
+  P = {key, bankId: g.s.bankId, title: g.s.title, mode: g.s.mode, list: g.list, i: g.i, done, streak: g.s.streak || 0,
+    shuf: g.s.shuf === undefined ? defaultShuf(g.s.mode, g.list) : g.s.shuf, perm: g.s.perm || {}, sel: new Set(), card: false, finished: false};
   persistP(); go('practice');
   toast(`已回到上次的进度：第 ${g.i + 1} 题`);
   return true;
@@ -653,14 +664,38 @@ function startPractice(bankId, mode, fresh) {
   let i = 0;
   if (mode === 'seq' && !fresh) { i = S.pos[bankId] || 0; if (i >= list.length) i = 0; }
   if (mode === 'seq' && fresh) { S.pos[bankId] = 0; }
-  P = {key, bankId, title: bank.name, mode, list, i, done: {}, sel: new Set(), card: false, finished: false};
+  P = {key, bankId, title: bank.name, mode, list, i, done: {}, shuf: defaultShuf(mode, list), perm: {}, sel: new Set(), card: false, finished: false};
   persistP(); go('practice');
 }
 function startCustom(qs, title) {
   if (!qs.length) return;
-  P = {key: 'custom', bankId: null, title, mode: 'custom', list: qs, i: 0, done: {}, sel: new Set(), card: false, finished: false};
+  P = {key: 'custom', bankId: null, title, mode: 'custom', list: qs, i: 0, done: {}, shuf: defaultShuf('custom', qs), perm: {}, sel: new Set(), card: false, finished: false};
   persistP(); go('practice');
 }
+/* 选项乱序：
+   设置里选“自动”时，错题本、练本轮错题，以及整轮题目都做过的（第二轮及以后）会打乱选项；
+   做题时也可以随时点“选项乱序”开关。每道题在一轮里的打乱顺序固定不变，判断题不打乱。
+   答案和记录始终按原题的字母保存，只是显示时换了位置。 */
+function defaultShuf(mode, list) {
+  const m = S.shuffle || 'auto';
+  if (m === 'off') return false;
+  if (m === 'always') return true;
+  return mode === 'wrong' || mode === 'custom' || (list.length > 0 && list.every(q => tot(S.rec[q.id]).a > 0));
+}
+function permOf(q) {
+  const n = q.type === 'judge' ? 0 : q.options.length;
+  const id = [...Array(n).keys()];
+  if (!P.shuf || n < 2) return id;
+  let p = P.perm[q.id];
+  if (!p || p.length !== n) {
+    do { p = shuffle(id.slice()); } while (p.every((v, i) => v === i));
+    P.perm[q.id] = p;
+  }
+  return p;
+}
+// 显示位置的字母 ⇄ 原题字母
+function toOrig(q, s) { if (q.type === 'judge') return s; const p = permOf(q); return s.split('').map(k => LET[p[LET.indexOf(k)]]).sort().join(''); }
+function toDisp(q, s) { if (q.type === 'judge') return s; const p = permOf(q); return s.split('').map(k => LET[p.indexOf(LET.indexOf(k))]).sort().join(''); }
 const curQ = () => P.list[P.i];
 const optKeys = q => q.type === 'judge' ? ['T', 'F'] : q.options.map((_, i) => LET[i]);
 const ansText = q => q.type === 'judge' ? (q.answer ? '对' : '错') : q.answer;
@@ -684,9 +719,12 @@ function renderPractice() {
     return;
   }
   const q = curQ(), done = P.done[q.id], r = S.rec[q.id], rt = tot(r);
-  const keys = optKeys(q), right = correctKeys(q);
-  const labels = q.type === 'judge' ? ['对', '错'] : q.options;
-  const sel = done ? done.sel.split('') : [...P.sel];
+  const keys = optKeys(q), perm = permOf(q);
+  const right = toDisp(q, correctKeys(q).join('')).split('');
+  const labels = q.type === 'judge' ? ['对', '错'] : perm.map(j => q.options[j]);
+  const sel = done ? toDisp(q, done.sel).split('') : [...P.sel];
+  const moved = q.type !== 'judge' && perm.some((v, i) => v !== i);
+  const ansDisp = q.type === 'judge' ? ansText(q) : right.join('');
   const opts = keys.map((k, i) => {
     let cls = '';
     if (done) { if (right.includes(k)) cls = 'ok'; else if (sel.includes(k)) cls = 'bad'; }
@@ -701,7 +739,8 @@ function renderPractice() {
       <button class="btn ghost" data-act="card">答题卡</button></div>
     ${gardenHtml(n)}
     <div class="garden-info"><span class="muted small">第 ${P.i + 1} / ${n} 题 · 已答 ${answered} 题</span>
-      ${(P.streak || 0) >= 2 ? `<span class="streak">🔥 连对 ${P.streak}</span>` : ''}</div>
+      <span style="display:flex;gap:6px;align-items:center">${(P.streak || 0) >= 2 ? `<span class="streak">🔥 连对 ${P.streak}</span>` : ''}
+      <button class="chip ${P.shuf ? 'on' : ''}" data-act="shuf" title="打乱每道题的选项顺序（判断题不变）">🔀 选项乱序 ${P.shuf ? '开' : '关'}</button></span></div>
     ${P.card ? `<div class="card"><div class="head-row" style="margin-bottom:8px"><span class="muted small">已答 ${answered}/${n} · 点题号跳转</span>
       <button class="btn small-btn" data-act="restart-here">↺ 重新开始本轮</button></div><div class="grid">${P.list.map((x, i) => {
       const d = P.done[x.id]; return `<button data-act="jump" data-i="${i}" class="${d ? (d.ok ? 'g-ok' : 'g-bad') : ''} ${i === P.i ? 'cur' : ''}">${i + 1}</button>`;
@@ -713,7 +752,8 @@ function renderPractice() {
       <div class="stem pre">${esc(q.stem)}</div>
       <div class="opts ${q.type === 'judge' ? 'judge-row' : ''} ${done ? 'locked' : ''}">${opts}</div>
       ${!done && q.type === 'multi' ? `<div class="muted small" style="margin-top:8px">多选题：选好后点“确认答案”</div>` : ''}
-      ${done ? `<div class="fb ${done.ok ? 'ok' : 'bad'}"><b>${done.ok ? '✓ 回答正确' : '✗ 回答错误'}</b>　正确答案：<b>${esc(ansText(q))}</b>${!done.ok && q.type !== 'judge' ? `　你的答案：${esc(done.sel)}` : ''}
+      ${done ? `<div class="fb ${done.ok ? 'ok' : 'bad'}"><b>${done.ok ? '✓ 回答正确' : '✗ 回答错误'}</b>　正确答案：<b>${esc(ansDisp)}</b>${moved ? `<span class="small">（原题 ${esc(ansText(q))}）</span>` : ''}${!done.ok && q.type !== 'judge' ? `　你的答案：${esc(sel.join(''))}` : ''}
+        ${moved && q.explanation ? '<div class="small muted" style="margin-top:4px">选项已打乱，解析里的字母按原题顺序。</div>' : ''}
         ${done.removed ? '<span class="small">　· 连续答对 2 次，已移出错题本</span>' : ''}${done.added ? '<span class="small">　· 已加入错题本</span>' : ''}
         <div class="exp pre">${q.explanation ? '<b>解析：</b>' + esc(q.explanation) : '<span class="muted">暂无解析</span>'}</div></div>` : ''}
     </div>
@@ -751,6 +791,7 @@ function record(q, ok) {
 }
 function submit(sel) {
   const q = curQ(); if (P.done[q.id]) return;
+  sel = toOrig(q, sel); // 显示的字母换回原题字母再判对错、保存
   const ok = sel === correctKeys(q).slice().sort().join('');
   P.done[q.id] = Object.assign({sel, ok}, record(q, ok));
   P.streak = ok ? (P.streak || 0) + 1 : 0;
@@ -785,6 +826,7 @@ $('#v-practice').addEventListener('click', e => {
   else if (act === 'next') next();
   else if (act === 'prev') prev();
   else if (act === 'card') { P.card = !P.card; renderPractice(); }
+  else if (act === 'shuf') { P.shuf = !P.shuf; P.sel = new Set(); persistP(); renderPractice(); toast(P.shuf ? '选项已打乱（本轮有效）' : '已恢复原题选项顺序'); }
   else if (act === 'restart-here') restartSession(P.key);
   else if (act === 'jump') moveTo(+b.dataset.i);
   else if (act === 'exit') { const saved = !P.finished && Object.keys(P.done).length; P = null; go('banks'); if (saved) toast('进度已保存，下次可以继续'); }
@@ -853,6 +895,7 @@ function renderStats() {
 
 /* ========== 设置 ========== */
 $('#set-theme').addEventListener('change', e => { S.theme = e.target.value; save(); applyTheme(); });
+$('#set-shuffle').addEventListener('change', e => { S.shuffle = e.target.value; save(); toast('已保存，下一轮开始生效'); });
 $('#set-export').addEventListener('click', () => {
   download(`刷题本备份-${today().replace(/-/g, '')}.json`, JSON.stringify(Object.assign({app: 'shuati', version: 1, exported: new Date().toISOString()}, S)));
 });
@@ -910,7 +953,7 @@ $('#set-overwrite').addEventListener('change', async e => {
     const d = await readBackup(f);
     if (!confirm(`备份里有 ${d.banks.length} 个题库。覆盖后，当前浏览器里的所有题库和做题记录都会被替换，无法恢复。确定吗？`)) return;
     const dev = S.device, inc = migrate(d, 'legacy-' + (d.exported || 'backup'));
-    S = Object.assign(inc, {device: dev, theme: S.theme}); // 保留本机的设备编号
+    S = Object.assign(inc, {device: dev, theme: S.theme, shuffle: S.shuffle}); // 保留本机的设备编号
     save(); toast('已用备份覆盖'); go('banks');
   } catch (err) { toast('导入失败：' + err.message); }
 });
